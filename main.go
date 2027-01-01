@@ -201,7 +201,7 @@ func main() {
 				},
 				cli.BoolTFlag{
 					Name:  "skip-needs",
-					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs is not provided`,
+					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs or --include-transitive-needs is not provided`,
 				},
 				cli.BoolFlag{
 					Name:  "include-needs",
@@ -210,6 +210,10 @@ func main() {
 				cli.BoolFlag{
 					Name:  "skip-diff-on-install",
 					Usage: "Skips running helm-diff on releases being newly installed on this apply. Useful when the release manifests are too huge to be reviewed, or it's too time-consuming to diff at all",
+				},
+				cli.StringSliceFlag{
+					Name:  "suppress",
+					Usage: "suppress specified Kubernetes objects in the output. Can be provided multiple times. For example: --suppress KeycloakClient --suppress VaultSecret",
 				},
 				cli.BoolFlag{
 					Name:  "suppress-secrets",
@@ -224,6 +228,11 @@ func main() {
 					Value: 0,
 					Usage: "maximum number of concurrent helm processes to run, 0 is unlimited",
 				},
+				cli.BoolFlag{
+					Name:  "validate",
+					Usage: "validate your manifests against the Kubernetes cluster you are currently pointing at. Note that this requiers access to a Kubernetes cluster to obtain information necessary for validating, like the list of available API versions",
+				},
+
 				cli.IntFlag{
 					Name:  "context",
 					Value: 0,
@@ -271,15 +280,23 @@ func main() {
 				},
 				cli.BoolFlag{
 					Name:  "validate",
-					Usage: "validate your manifests against the Kubernetes cluster you are currently pointing at",
+					Usage: "validate your manifests against the Kubernetes cluster you are currently pointing at. Note that this requiers access to a Kubernetes cluster to obtain information necessary for validating, like the list of available API versions",
 				},
 				cli.BoolFlag{
 					Name:  "include-crds",
 					Usage: "include CRDs in the templated output",
 				},
 				cli.BoolFlag{
+					Name:  "skip-tests",
+					Usage: "skip tests from templated output",
+				},
+				cli.BoolFlag{
 					Name:  "include-needs",
 					Usage: `automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided`,
+				},
+				cli.BoolFlag{
+					Name:  "include-transitive-needs",
+					Usage: `like --include-needs, but also includes transitive needs (needs of needs). Does nothing when when --selector/-l flag is not provided. Overrides exclusions of other selectors and conditions.`,
 				},
 				cli.BoolFlag{
 					Name:  "skip-deps",
@@ -409,11 +426,15 @@ func main() {
 				},
 				cli.BoolTFlag{
 					Name:  "skip-needs",
-					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs is not provided`,
+					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs or --include-transitive-needs is not provided`,
 				},
 				cli.BoolFlag{
 					Name:  "include-needs",
 					Usage: `automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided`,
+				},
+				cli.BoolFlag{
+					Name:  "include-transitive-needs",
+					Usage: `like --include-needs, but also includes transitive needs (needs of needs). Does nothing when when --selector/-l flag is not provided. Overrides exclusions of other selectors and conditions.`,
 				},
 				cli.BoolFlag{
 					Name:  "wait",
@@ -444,6 +465,10 @@ func main() {
 					Name:  "concurrency",
 					Value: 0,
 					Usage: "maximum number of concurrent helm processes to run, 0 is unlimited",
+				},
+				cli.BoolFlag{
+					Name:  "validate",
+					Usage: "validate your manifests against the Kubernetes cluster you are currently pointing at. Note that this requiers access to a Kubernetes cluster to obtain information necessary for validating, like the list of available API versions",
 				},
 				cli.IntFlag{
 					Name:  "context",
@@ -478,11 +503,15 @@ func main() {
 				},
 				cli.BoolTFlag{
 					Name:  "skip-needs",
-					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs is not provided`,
+					Usage: `do not automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided. Defaults to true when --include-needs or --include-transitive-needs is not provided`,
 				},
 				cli.BoolFlag{
 					Name:  "include-needs",
 					Usage: `automatically include releases from the target release's "needs" when --selector/-l flag is provided. Does nothing when when --selector/-l flag is not provided`,
+				},
+				cli.BoolFlag{
+					Name:  "include-transitive-needs",
+					Usage: `like --include-needs, but also includes transitive needs (needs of needs). Does nothing when when --selector/-l flag is not provided. Overrides exclusions of other selectors and conditions.`,
 				},
 				cli.BoolFlag{
 					Name:  "skip-diff-on-install",
@@ -491,6 +520,10 @@ func main() {
 				cli.BoolFlag{
 					Name:  "include-tests",
 					Usage: "enable the diffing of the helm test hooks",
+				},
+				cli.StringSliceFlag{
+					Name:  "suppress",
+					Usage: "suppress specified Kubernetes objects in the diff output. Can be provided multiple times. For example: --suppress KeycloakClient --suppress VaultSecret",
 				},
 				cli.BoolFlag{
 					Name:  "suppress-secrets",
@@ -658,6 +691,27 @@ func main() {
 			}),
 		},
 		{
+			Name:      "cache",
+			Usage:     "cache management",
+			ArgsUsage: "[command]",
+			Subcommands: []cli.Command{
+				{
+					Name:  "info",
+					Usage: "cache info",
+					Action: action(func(a *app.App, c configImpl) error {
+						return a.ShowCacheDir(c)
+					}),
+				},
+				{
+					Name:  "cleanup",
+					Usage: "clean up cache directory",
+					Action: action(func(a *app.App, c configImpl) error {
+						return a.CleanCacheDir(c)
+					}),
+				},
+			},
+		},
+		{
 			Name:      "version",
 			Usage:     "Show the version for Helmfile.",
 			ArgsUsage: "[command]",
@@ -683,7 +737,10 @@ type configImpl struct {
 
 func NewUrfaveCliConfigImpl(c *cli.Context) (configImpl, error) {
 	if c.NArg() > 0 {
-		cli.ShowAppHelp(c)
+		err := cli.ShowAppHelp(c)
+		if err != nil {
+			return configImpl{}, err
+		}
 		return configImpl{}, fmt.Errorf("err: extraneous arguments: %s", strings.Join(c.Args(), ", "))
 	}
 
@@ -773,7 +830,11 @@ func (c configImpl) SkipNeeds() bool {
 }
 
 func (c configImpl) IncludeNeeds() bool {
-	return c.c.Bool("include-needs")
+	return c.c.Bool("include-needs") || c.IncludeTransitiveNeeds()
+}
+
+func (c configImpl) IncludeTransitiveNeeds() bool {
+	return c.c.Bool("include-transitive-needs")
 }
 
 // DiffConfig
@@ -792,6 +853,10 @@ func (c configImpl) RetainValuesFiles() bool {
 
 func (c configImpl) IncludeTests() bool {
 	return c.c.Bool("include-tests")
+}
+
+func (c configImpl) Suppress() []string {
+	return c.c.StringSlice("suppress")
 }
 
 func (c configImpl) SuppressSecrets() bool {
@@ -907,6 +972,10 @@ func (c configImpl) EmbedValues() bool {
 
 func (c configImpl) IncludeCRDs() bool {
 	return c.c.Bool("include-crds")
+}
+
+func (c configImpl) SkipTests() bool {
+	return c.c.Bool("skip-tests")
 }
 
 func (c configImpl) Logger() *zap.SugaredLogger {

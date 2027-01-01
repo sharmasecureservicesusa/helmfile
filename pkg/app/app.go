@@ -61,6 +61,7 @@ type HelmRelease struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	Enabled   bool   `json:"enabled"`
+	Installed bool   `json:"installed"`
 	Labels    string `json:"labels"`
 	Chart     string `json:"chart"`
 	Version   string `json:"version"`
@@ -120,7 +121,7 @@ func (a *App) Deps(c DepsConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, c.IncludeTransitiveNeeds(), SetFilter(true))
 }
 
 func (a *App) Repos(c ReposConfigProvider) error {
@@ -132,7 +133,7 @@ func (a *App) Repos(c ReposConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, c.IncludeTransitiveNeeds(), SetFilter(true))
 }
 
 func (a *App) DeprecatedSyncCharts(c DeprecatedChartsConfigProvider) error {
@@ -149,7 +150,7 @@ func (a *App) DeprecatedSyncCharts(c DeprecatedChartsConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, c.IncludeTransitiveNeeds(), SetFilter(true))
 }
 
 func (a *App) Diff(c DiffConfigProvider) error {
@@ -172,6 +173,7 @@ func (a *App) Diff(c DiffConfigProvider) error {
 			SkipRepos:   c.SkipDeps(),
 			SkipDeps:    c.SkipDeps(),
 			IncludeCRDs: &includeCRDs,
+			Validate:    c.Validate(),
 		}, func() {
 			msg, matched, affected, errs = a.diff(run, c)
 		})
@@ -202,7 +204,7 @@ func (a *App) Diff(c DiffConfigProvider) error {
 		}
 
 		return matched, criticalErrs
-	})
+	}, false)
 
 	if err != nil {
 		return err
@@ -224,9 +226,6 @@ func (a *App) Diff(c DiffConfigProvider) error {
 }
 
 func (a *App) Template(c TemplateConfigProvider) error {
-
-	opts := []LoadOption{SetRetainValuesFiles(c.SkipCleanup())}
-
 	return a.ForEachState(func(run *Run) (ok bool, errs []error) {
 		includeCRDs := c.IncludeCRDs()
 
@@ -238,6 +237,7 @@ func (a *App) Template(c TemplateConfigProvider) error {
 			SkipDeps:      c.SkipDeps(),
 			IncludeCRDs:   &includeCRDs,
 			SkipCleanup:   c.SkipCleanup(),
+			Validate:      c.Validate(),
 		}, func() {
 			ok, errs = a.template(run, c)
 		})
@@ -247,7 +247,7 @@ func (a *App) Template(c TemplateConfigProvider) error {
 		}
 
 		return
-	}, opts...)
+	}, c.IncludeTransitiveNeeds())
 }
 
 func (a *App) WriteValues(c WriteValuesConfigProvider) error {
@@ -258,6 +258,7 @@ func (a *App) WriteValues(c WriteValuesConfigProvider) error {
 			ForceDownload: !run.helm.IsHelm3(),
 			SkipRepos:     c.SkipDeps(),
 			SkipDeps:      c.SkipDeps(),
+			SkipCleanup:   c.SkipCleanup(),
 		}, func() {
 			ok, errs = a.writeValues(run, c)
 		})
@@ -267,7 +268,7 @@ func (a *App) WriteValues(c WriteValuesConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, c.IncludeTransitiveNeeds(), SetFilter(true))
 }
 
 type MultiError struct {
@@ -307,6 +308,7 @@ func (a *App) Lint(c LintConfigProvider) error {
 			ForceDownload: true,
 			SkipRepos:     c.SkipDeps(),
 			SkipDeps:      c.SkipDeps(),
+			SkipCleanup:   c.SkipCleanup(),
 		}, func() {
 			ok, lintErrs, errs = a.lint(run, c)
 		})
@@ -320,7 +322,7 @@ func (a *App) Lint(c LintConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 
 	if err != nil {
 		return err
@@ -348,7 +350,7 @@ func (a *App) Fetch(c FetchConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 }
 
 func (a *App) Sync(c SyncConfigProvider) error {
@@ -356,11 +358,12 @@ func (a *App) Sync(c SyncConfigProvider) error {
 		includeCRDs := !c.SkipCRDs()
 
 		prepErr := run.withPreparedCharts("sync", state.ChartPrepareOptions{
-			SkipRepos:   c.SkipDeps(),
-			SkipDeps:    c.SkipDeps(),
-			Wait:        c.Wait(),
-			WaitForJobs: c.WaitForJobs(),
-			IncludeCRDs: &includeCRDs,
+			SkipRepos:              c.SkipDeps(),
+			SkipDeps:               c.SkipDeps(),
+			Wait:                   c.Wait(),
+			WaitForJobs:            c.WaitForJobs(),
+			IncludeCRDs:            &includeCRDs,
+			IncludeTransitiveNeeds: c.IncludeTransitiveNeeds(),
 		}, func() {
 			ok, errs = a.sync(run, c)
 		})
@@ -370,7 +373,7 @@ func (a *App) Sync(c SyncConfigProvider) error {
 		}
 
 		return
-	})
+	}, c.IncludeTransitiveNeeds())
 }
 
 func (a *App) Apply(c ApplyConfigProvider) error {
@@ -392,6 +395,7 @@ func (a *App) Apply(c ApplyConfigProvider) error {
 			WaitForJobs: c.WaitForJobs(),
 			IncludeCRDs: &includeCRDs,
 			SkipCleanup: c.RetainValuesFiles() || c.SkipCleanup(),
+			Validate:    c.Validate(),
 		}, func() {
 			matched, updated, es := a.apply(run, c)
 
@@ -407,7 +411,7 @@ func (a *App) Apply(c ApplyConfigProvider) error {
 		}
 
 		return
-	}, opts...)
+	}, c.IncludeTransitiveNeeds(), opts...)
 
 	if err != nil {
 		return err
@@ -436,7 +440,7 @@ func (a *App) Status(c StatusesConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 }
 
 func (a *App) Delete(c DeleteConfigProvider) error {
@@ -453,7 +457,7 @@ func (a *App) Delete(c DeleteConfigProvider) error {
 		}
 
 		return
-	}, SetReverse(true))
+	}, false, SetReverse(true))
 }
 
 func (a *App) Destroy(c DestroyConfigProvider) error {
@@ -470,7 +474,7 @@ func (a *App) Destroy(c DestroyConfigProvider) error {
 		}
 
 		return
-	}, SetReverse(true))
+	}, false, SetReverse(true))
 }
 
 func (a *App) Test(c TestConfigProvider) error {
@@ -493,7 +497,7 @@ func (a *App) Test(c TestConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 }
 
 func (a *App) PrintState(c StateConfigProvider) error {
@@ -540,7 +544,7 @@ func (a *App) PrintState(c StateConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 }
 
 func (a *App) ListReleases(c ListConfigProvider) error {
@@ -563,7 +567,7 @@ func (a *App) ListReleases(c ListConfigProvider) error {
 				}
 
 				var keys []string
-				for k, _ := range r.Labels {
+				for k := range r.Labels {
 					keys = append(keys, k)
 				}
 				sort.Strings(keys)
@@ -574,11 +578,17 @@ func (a *App) ListReleases(c ListConfigProvider) error {
 				}
 				labels = strings.Trim(labels, ",")
 
+				enabled, err := state.ConditionEnabled(r, run.state.Values())
+				if err != nil {
+					panic(err)
+				}
+
 				installed := r.Installed == nil || *r.Installed
 				releases = append(releases, &HelmRelease{
 					Name:      r.Name,
 					Namespace: r.Namespace,
-					Enabled:   installed,
+					Installed: installed,
+					Enabled:   enabled,
 					Labels:    labels,
 					Chart:     r.Chart,
 					Version:   r.Version,
@@ -591,7 +601,7 @@ func (a *App) ListReleases(c ListConfigProvider) error {
 		}
 
 		return
-	}, SetFilter(true))
+	}, false, SetFilter(true))
 
 	if err != nil {
 		return err
@@ -880,14 +890,14 @@ var (
 	}
 )
 
-func (a *App) ForEachState(do func(*Run) (bool, []error), o ...LoadOption) error {
+func (a *App) ForEachState(do func(*Run) (bool, []error), includeTransitiveNeeds bool, o ...LoadOption) error {
 	ctx := NewContext()
 	err := a.visitStatesWithSelectorsAndRemoteSupport(a.FileOrDir, func(st *state.HelmState) (bool, []error) {
 		helm := a.getHelm(st)
 
 		run := NewRun(st, helm, ctx)
 		return do(run)
-	}, o...)
+	}, includeTransitiveNeeds, o...)
 
 	return err
 }
@@ -939,7 +949,8 @@ func withBatches(templated *state.HelmState, batches [][]state.Release, helm hel
 
 		var releaseIds []string
 		for _, r := range targets {
-			releaseIds = append(releaseIds, state.ReleaseToID(&r))
+			release := r
+			releaseIds = append(releaseIds, state.ReleaseToID(&release))
 		}
 
 		logger.Debugf("processing releases in group %d/%d: %s", i+1, numBatches, strings.Join(releaseIds, ", "))
@@ -949,7 +960,7 @@ func withBatches(templated *state.HelmState, batches [][]state.Release, helm hel
 
 		processed, errs := converge(&batchSt, helm)
 
-		if errs != nil && len(errs) > 0 {
+		if len(errs) > 0 {
 			return false, errs
 		}
 
@@ -963,7 +974,7 @@ type Opts struct {
 	DAGEnabled bool
 }
 
-func (a *App) visitStatesWithSelectorsAndRemoteSupport(fileOrDir string, converge func(*state.HelmState) (bool, []error), opt ...LoadOption) error {
+func (a *App) visitStatesWithSelectorsAndRemoteSupport(fileOrDir string, converge func(*state.HelmState) (bool, []error), includeTransitiveNeeds bool, opt ...LoadOption) error {
 	opts := LoadOpts{
 		Selectors: a.Selectors,
 	}
@@ -988,12 +999,7 @@ func (a *App) visitStatesWithSelectorsAndRemoteSupport(fileOrDir string, converg
 		opts.Environment.OverrideValues = envvals
 	}
 
-	dir, err := a.getwd()
-	if err != nil {
-		return err
-	}
-
-	a.remote = remote.NewRemote(a.Logger, dir, a.readFile, a.directoryExistsAt, a.fileExistsAt)
+	a.remote = remote.NewRemote(a.Logger, "", a.readFile, a.directoryExistsAt, a.fileExistsAt)
 
 	f := converge
 	if opts.Filter {
@@ -1001,16 +1007,17 @@ func (a *App) visitStatesWithSelectorsAndRemoteSupport(fileOrDir string, converg
 			return processFilteredReleases(st, a.getHelm(st), func(st *state.HelmState) []error {
 				_, err := converge(st)
 				return err
-			})
+			},
+				includeTransitiveNeeds)
 		}
 	}
 
 	return a.visitStates(fileOrDir, opts, f)
 }
 
-func processFilteredReleases(st *state.HelmState, helm helmexec.Interface, converge func(st *state.HelmState) []error) (bool, []error) {
+func processFilteredReleases(st *state.HelmState, helm helmexec.Interface, converge func(st *state.HelmState) []error, includeTransitiveNeeds bool) (bool, []error) {
 	if len(st.Selectors) > 0 {
-		err := st.FilterReleases()
+		err := st.FilterReleases(includeTransitiveNeeds)
 		if err != nil {
 			return false, []error{err}
 		}
@@ -1063,11 +1070,11 @@ func checkDuplicates(helm helmexec.Interface, st *state.HelmState, releases []st
 	return nil
 }
 
-func (a *App) Wrap(converge func(*state.HelmState, helmexec.Interface) []error) func(st *state.HelmState, helm helmexec.Interface) (bool, []error) {
-	return func(st *state.HelmState, helm helmexec.Interface) (bool, []error) {
+func (a *App) Wrap(converge func(*state.HelmState, helmexec.Interface) []error) func(st *state.HelmState, helm helmexec.Interface, includeTransitiveNeeds bool) (bool, []error) {
+	return func(st *state.HelmState, helm helmexec.Interface, includeTransitiveNeeds bool) (bool, []error) {
 		return processFilteredReleases(st, helm, func(st *state.HelmState) []error {
 			return converge(st, helm)
-		})
+		}, includeTransitiveNeeds)
 	}
 }
 
@@ -1141,40 +1148,65 @@ func (a *App) findDesiredStateFiles(specifiedPath string, opts LoadOpts) ([]stri
 	return files, nil
 }
 
-func (a *App) getSelectedReleases(r *Run) ([]state.ReleaseSpec, []state.ReleaseSpec, error) {
-	selected, err := r.state.GetSelectedReleasesWithOverrides()
+func (a *App) getSelectedReleases(r *Run, includeTransitiveNeeds bool) ([]state.ReleaseSpec, []state.ReleaseSpec, error) {
+	selected, err := r.state.GetSelectedReleasesWithOverrides(includeTransitiveNeeds)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	selectedIds := map[string]struct{}{}
+	selectedIds := map[string]state.ReleaseSpec{}
+	selectedCounts := map[string]int{}
 	for _, r := range selected {
-		selectedIds[state.ReleaseToID(&r)] = struct{}{}
+		r := r
+		id := state.ReleaseToID(&r)
+		selectedIds[id] = r
+		selectedCounts[id]++
+
+		if dupCount := selectedCounts[id]; dupCount > 1 {
+			return nil, nil, fmt.Errorf("found %d duplicate releases with ID %q", dupCount, id)
+		}
 	}
 
 	allReleases := r.state.GetReleasesWithOverrides()
 
-	needed := map[string]struct{}{}
-	for _, r := range selected {
-		for _, id := range r.Needs {
-			// Avoids duplicating a release that is selected AND also needed by another selected release
-			if _, ok := selectedIds[id]; !ok {
-				needed[id] = struct{}{}
-			}
-		}
-	}
-
-	var releases []state.ReleaseSpec
-
-	releases = append(releases, selected...)
-
+	groupsByID := map[string][]*state.ReleaseSpec{}
 	for _, r := range allReleases {
-		if _, ok := needed[state.ReleaseToID(&r)]; ok {
-			releases = append(releases, r)
+		r := r
+		groupsByID[state.ReleaseToID(&r)] = append(groupsByID[state.ReleaseToID(&r)], &r)
+	}
+
+	var deduplicated []state.ReleaseSpec
+
+	dedupedBefore := map[string]struct{}{}
+
+	// We iterate over allReleases rather than groupsByID
+	// to preserve the order of releases
+	for _, seq := range allReleases {
+		release := seq
+		id := state.ReleaseToID(&release)
+
+		rs := groupsByID[id]
+
+		if len(rs) == 1 {
+			deduplicated = append(deduplicated, *rs[0])
+			continue
+		}
+
+		if _, ok := dedupedBefore[id]; ok {
+			continue
+		}
+
+		// We keep the selected one only when there were two or more duplicate
+		// releases in the helmfile config.
+		// Otherwise we can't compute the DAG of releases correctly.
+		r, deduped := selectedIds[id]
+		if deduped {
+			deduplicated = append(deduplicated, r)
+			dedupedBefore[id] = struct{}{}
 		}
 	}
 
-	if err := checkDuplicates(r.helm, r.state, releases); err != nil {
+	if err := checkDuplicates(r.helm, r.state, deduplicated); err != nil {
 		return nil, nil, err
 	}
 
@@ -1186,14 +1218,14 @@ func (a *App) getSelectedReleases(r *Run) ([]state.ReleaseSpec, []state.ReleaseS
 
 	a.Logger.Debugf("%d release(s)%s found in %s\n", len(selected), extra, r.state.FilePath)
 
-	return selected, releases, nil
+	return selected, deduplicated, nil
 }
 
 func (a *App) apply(r *Run, c ApplyConfigProvider) (bool, bool, []error) {
 	st := r.state
 	helm := r.helm
 
-	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r)
+	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r, c.IncludeTransitiveNeeds())
 	if err != nil {
 		return false, false, []error{err}
 	}
@@ -1207,7 +1239,7 @@ func (a *App) apply(r *Run, c ApplyConfigProvider) (bool, bool, []error) {
 	// See https://github.com/roboll/helmfile/issues/1818 for more context.
 	st.Releases = selectedAndNeededReleases
 
-	plan, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, SkipNeeds: c.SkipNeeds(), IncludeNeeds: c.IncludeNeeds()})
+	plan, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, SkipNeeds: c.SkipNeeds(), IncludeNeeds: c.IncludeNeeds(), IncludeTransitiveNeeds: c.IncludeTransitiveNeeds()})
 	if err != nil {
 		return false, false, []error{err}
 	}
@@ -1253,11 +1285,12 @@ func (a *App) apply(r *Run, c ApplyConfigProvider) (bool, bool, []error) {
 
 	releasesWithNoChange := map[string]state.ReleaseSpec{}
 	for _, r := range toApplyWithNeeds {
-		id := state.ReleaseToID(&r)
+		release := r
+		id := state.ReleaseToID(&release)
 		_, uninstalled := releasesToBeDeleted[id]
 		_, updated := releasesToBeUpdated[id]
 		if !uninstalled && !updated {
-			releasesWithNoChange[id] = r
+			releasesWithNoChange[id] = release
 		}
 	}
 
@@ -1291,6 +1324,9 @@ Do you really want to apply?
 
 	affectedReleases := state.AffectedReleases{}
 
+	// Traverse DAG of all the releases so that we don't suffer from false-positive missing dependencies
+	st.Releases = selectedAndNeededReleases
+
 	if !interactive || interactive && r.askForConfirmation(confMsg) {
 		r.helm.SetExtraArgs(argparser.GetArgs(c.Args(), r.state)...)
 
@@ -1300,7 +1336,8 @@ Do you really want to apply?
 				var rs []state.ReleaseSpec
 
 				for _, r := range subst.Releases {
-					if r2, ok := releasesToBeDeleted[state.ReleaseToID(&r)]; ok {
+					release := r
+					if r2, ok := releasesToBeDeleted[state.ReleaseToID(&release)]; ok {
 						rs = append(rs, r2)
 					}
 				}
@@ -1310,18 +1347,19 @@ Do you really want to apply?
 				return subst.DeleteReleasesForSync(&affectedReleases, helm, c.Concurrency())
 			}))
 
-			if deletionErrs != nil && len(deletionErrs) > 0 {
+			if len(deletionErrs) > 0 {
 				syncErrs = append(syncErrs, deletionErrs...)
 			}
 		}
 
 		// We upgrade releases by traversing the DAG
 		if len(releasesToBeUpdated) > 0 {
-			_, updateErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toUpdate, Reverse: false, SkipNeeds: true}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
+			_, updateErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toUpdate, Reverse: false, SkipNeeds: true, IncludeTransitiveNeeds: c.IncludeTransitiveNeeds()}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
 				var rs []state.ReleaseSpec
 
 				for _, r := range subst.Releases {
-					if r2, ok := releasesToBeUpdated[state.ReleaseToID(&r)]; ok {
+					release := r
+					if r2, ok := releasesToBeUpdated[state.ReleaseToID(&release)]; ok {
 						rs = append(rs, r2)
 					}
 				}
@@ -1338,7 +1376,7 @@ Do you really want to apply?
 				return subst.SyncReleases(&affectedReleases, helm, c.Values(), c.Concurrency(), &syncOpts)
 			}))
 
-			if updateErrs != nil && len(updateErrs) > 0 {
+			if len(updateErrs) > 0 {
 				syncErrs = append(syncErrs, updateErrs...)
 			}
 		}
@@ -1354,7 +1392,7 @@ func (a *App) delete(r *Run, purge bool, c DestroyConfigProvider) (bool, []error
 
 	affectedReleases := state.AffectedReleases{}
 
-	toSync, _, err := a.getSelectedReleases(r)
+	toSync, _, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1369,16 +1407,18 @@ func (a *App) delete(r *Run, purge bool, c DestroyConfigProvider) (bool, []error
 
 	releasesToDelete := map[string]state.ReleaseSpec{}
 	for _, r := range toDelete {
-		id := state.ReleaseToID(&r)
-		releasesToDelete[id] = r
+		release := r
+		id := state.ReleaseToID(&release)
+		releasesToDelete[id] = release
 	}
 
 	releasesWithNoChange := map[string]state.ReleaseSpec{}
 	for _, r := range toSync {
-		id := state.ReleaseToID(&r)
+		release := r
+		id := state.ReleaseToID(&release)
 		_, uninstalled := releasesToDelete[id]
 		if !uninstalled {
-			releasesWithNoChange[id] = r
+			releasesWithNoChange[id] = release
 		}
 	}
 
@@ -1414,7 +1454,7 @@ Do you really want to delete?
 				return subst.DeleteReleases(&affectedReleases, helm, c.Concurrency(), purge)
 			}))
 
-			if deletionErrs != nil && len(deletionErrs) > 0 {
+			if len(deletionErrs) > 0 {
 				errs = append(errs, deletionErrs...)
 			}
 		}
@@ -1426,7 +1466,7 @@ Do you really want to delete?
 func (a *App) diff(r *Run, c DiffConfigProvider) (*string, bool, bool, []error) {
 	st := r.state
 
-	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r)
+	selectedReleases, deduplicatedReleases, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return nil, false, false, []error{err}
 	}
@@ -1445,9 +1485,9 @@ func (a *App) diff(r *Run, c DiffConfigProvider) (*string, bool, bool, []error) 
 		SkipDiffOnInstall: c.SkipDiffOnInstall(),
 	}
 
-	st.Releases = selectedAndNeededReleases
+	st.Releases = deduplicatedReleases
 
-	plan, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, SkipNeeds: c.SkipNeeds(), IncludeNeeds: c.IncludeNeeds()})
+	plan, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, SkipNeeds: c.SkipNeeds(), IncludeNeeds: c.IncludeNeeds(), IncludeTransitiveNeeds: false})
 	if err != nil {
 		return nil, false, false, []error{err}
 	}
@@ -1482,7 +1522,7 @@ func (a *App) lint(r *Run, c LintConfigProvider) (bool, []error, []error) {
 
 	allReleases := st.GetReleasesWithOverrides()
 
-	selectedReleases, _, err := a.getSelectedReleases(r)
+	selectedReleases, _, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return false, nil, []error{err}
 	}
@@ -1521,7 +1561,8 @@ func (a *App) lint(r *Run, c LintConfigProvider) (bool, []error, []error) {
 	if len(toLint) > 0 {
 		_, templateErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toLint, Reverse: false, SkipNeeds: true}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
 			opts := &state.LintOpts{
-				Set: c.Set(),
+				Set:         c.Set(),
+				SkipCleanup: c.SkipCleanup(),
 			}
 			lintErrs := subst.LintReleases(helm, c.Values(), args, c.Concurrency(), opts)
 			if len(lintErrs) == 1 {
@@ -1537,7 +1578,7 @@ func (a *App) lint(r *Run, c LintConfigProvider) (bool, []error, []error) {
 			return lintErrs
 		}))
 
-		if templateErrs != nil && len(templateErrs) > 0 {
+		if len(templateErrs) > 0 {
 			errs = append(errs, templateErrs...)
 		}
 	}
@@ -1550,7 +1591,7 @@ func (a *App) status(r *Run, c StatusesConfigProvider) (bool, []error) {
 
 	allReleases := st.GetReleasesWithOverrides()
 
-	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r)
+	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1589,7 +1630,7 @@ func (a *App) status(r *Run, c StatusesConfigProvider) (bool, []error) {
 			return subst.ReleaseStatuses(helm, c.Concurrency())
 		}))
 
-		if templateErrs != nil && len(templateErrs) > 0 {
+		if len(templateErrs) > 0 {
 			errs = append(errs, templateErrs...)
 		}
 	}
@@ -1600,7 +1641,7 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 	st := r.state
 	helm := r.helm
 
-	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r)
+	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r, c.IncludeTransitiveNeeds())
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1614,7 +1655,7 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 	// See https://github.com/roboll/helmfile/issues/1818 for more context.
 	st.Releases = selectedAndNeededReleases
 
-	batches, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, IncludeNeeds: c.IncludeNeeds(), SkipNeeds: c.SkipNeeds()})
+	batches, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, IncludeNeeds: c.IncludeNeeds(), IncludeTransitiveNeeds: c.IncludeTransitiveNeeds(), SkipNeeds: c.SkipNeeds()})
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1638,36 +1679,39 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 
 	releasesToDelete := map[string]state.ReleaseSpec{}
 	for _, r := range toDelete {
-		id := state.ReleaseToID(&r)
-		releasesToDelete[id] = r
+		release := r
+		id := state.ReleaseToID(&release)
+		releasesToDelete[id] = release
 	}
 
 	var toUpdate []state.ReleaseSpec
 	for _, r := range toSyncWithNeeds {
-		if _, deleted := releasesToDelete[state.ReleaseToID(&r)]; !deleted {
-			if r.Installed == nil || *r.Installed {
-				toUpdate = append(toUpdate, r)
-			} else {
-				// TODO Emit error when the user opted to fail when the needed release is disabled,
-				// instead of silently ignoring it.
-				// See https://github.com/roboll/helmfile/issues/1018
+		release := r
+		if _, deleted := releasesToDelete[state.ReleaseToID(&release)]; !deleted {
+			if release.Installed == nil || *release.Installed {
+				toUpdate = append(toUpdate, release)
 			}
+			// TODO Emit error when the user opted to fail when the needed release is disabled,
+			// instead of silently ignoring it.
+			// See https://github.com/roboll/helmfile/issues/1018
 		}
 	}
 
 	releasesToUpdate := map[string]state.ReleaseSpec{}
 	for _, r := range toUpdate {
-		id := state.ReleaseToID(&r)
-		releasesToUpdate[id] = r
+		release := r
+		id := state.ReleaseToID(&release)
+		releasesToUpdate[id] = release
 	}
 
 	releasesWithNoChange := map[string]state.ReleaseSpec{}
 	for _, r := range toSyncWithNeeds {
-		id := state.ReleaseToID(&r)
+		release := r
+		id := state.ReleaseToID(&release)
 		_, uninstalled := releasesToDelete[id]
 		_, updated := releasesToUpdate[id]
 		if !uninstalled && !updated {
-			releasesWithNoChange[id] = r
+			releasesWithNoChange[id] = release
 		}
 	}
 
@@ -1699,7 +1743,7 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 	r.helm.SetExtraArgs(argparser.GetArgs(c.Args(), r.state)...)
 
 	// Traverse DAG of all the releases so that we don't suffer from false-positive missing dependencies
-	st.Releases = toSyncWithNeeds
+	st.Releases = selectedAndNeededReleases
 
 	affectedReleases := state.AffectedReleases{}
 
@@ -1708,7 +1752,8 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 			var rs []state.ReleaseSpec
 
 			for _, r := range subst.Releases {
-				if r2, ok := releasesToDelete[state.ReleaseToID(&r)]; ok {
+				release := r
+				if r2, ok := releasesToDelete[state.ReleaseToID(&release)]; ok {
 					rs = append(rs, r2)
 				}
 			}
@@ -1718,18 +1763,19 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 			return subst.DeleteReleasesForSync(&affectedReleases, helm, c.Concurrency())
 		}))
 
-		if deletionErrs != nil && len(deletionErrs) > 0 {
+		if len(deletionErrs) > 0 {
 			errs = append(errs, deletionErrs...)
 		}
 	}
 
 	if len(releasesToUpdate) > 0 {
-		_, syncErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toUpdate, SkipNeeds: true}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
+		_, syncErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toUpdate, SkipNeeds: true, IncludeTransitiveNeeds: c.IncludeTransitiveNeeds()}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
 			var rs []state.ReleaseSpec
 
 			for _, r := range subst.Releases {
-				if _, ok := releasesToDelete[state.ReleaseToID(&r)]; !ok {
-					rs = append(rs, r)
+				release := r
+				if _, ok := releasesToDelete[state.ReleaseToID(&release)]; !ok {
+					rs = append(rs, release)
 				}
 			}
 
@@ -1744,7 +1790,7 @@ func (a *App) sync(r *Run, c SyncConfigProvider) (bool, []error) {
 			return subst.SyncReleases(&affectedReleases, helm, c.Values(), c.Concurrency(), opts)
 		}))
 
-		if syncErrs != nil && len(syncErrs) > 0 {
+		if len(syncErrs) > 0 {
 			errs = append(errs, syncErrs...)
 		}
 	}
@@ -1756,7 +1802,7 @@ func (a *App) template(r *Run, c TemplateConfigProvider) (bool, []error) {
 	st := r.state
 	helm := r.helm
 
-	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r)
+	selectedReleases, selectedAndNeededReleases, err := a.getSelectedReleases(r, c.IncludeTransitiveNeeds())
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1770,7 +1816,7 @@ func (a *App) template(r *Run, c TemplateConfigProvider) (bool, []error) {
 	// See https://github.com/roboll/helmfile/issues/1818 for more context.
 	st.Releases = selectedAndNeededReleases
 
-	batches, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, IncludeNeeds: c.IncludeNeeds(), SkipNeeds: !c.IncludeNeeds()})
+	batches, err := st.PlanReleases(state.PlanOptions{Reverse: false, SelectedReleases: selectedReleases, IncludeNeeds: c.IncludeNeeds(), IncludeTransitiveNeeds: c.IncludeTransitiveNeeds(), SkipNeeds: !c.IncludeNeeds()})
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1787,11 +1833,12 @@ func (a *App) template(r *Run, c TemplateConfigProvider) (bool, []error) {
 
 	releasesDisabled := map[string]state.ReleaseSpec{}
 	for _, r := range selectedReleasesWithNeeds {
-		id := state.ReleaseToID(&r)
-		if r.Installed != nil && !*r.Installed {
-			releasesDisabled[id] = r
+		release := r
+		id := state.ReleaseToID(&release)
+		if release.Installed != nil && !*release.Installed {
+			releasesDisabled[id] = release
 		} else {
-			toRender = append(toRender, r)
+			toRender = append(toRender, release)
 		}
 	}
 
@@ -1810,12 +1857,13 @@ func (a *App) template(r *Run, c TemplateConfigProvider) (bool, []error) {
 	}
 
 	if len(toRender) > 0 {
-		_, templateErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toRender, Reverse: false, SkipNeeds: true}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
+		_, templateErrs := withDAG(st, helm, a.Logger, state.PlanOptions{SelectedReleases: toRender, Reverse: false, SkipNeeds: true, IncludeTransitiveNeeds: c.IncludeTransitiveNeeds()}, a.WrapWithoutSelector(func(subst *state.HelmState, helm helmexec.Interface) []error {
 			opts := &state.TemplateOpts{
 				Set:               c.Set(),
 				IncludeCRDs:       c.IncludeCRDs(),
 				OutputDirTemplate: c.OutputDirTemplate(),
 				SkipCleanup:       c.SkipCleanup(),
+				SkipTests:         c.SkipTests(),
 			}
 			return subst.TemplateReleases(helm, c.OutputDir(), c.Values(), args, c.Concurrency(), c.Validate(), opts)
 		}))
@@ -1834,7 +1882,7 @@ func (a *App) test(r *Run, c TestConfigProvider) []error {
 
 	st := r.state
 
-	toTest, _, err := a.getSelectedReleases(r)
+	toTest, _, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return []error{err}
 	}
@@ -1856,7 +1904,7 @@ func (a *App) writeValues(r *Run, c WriteValuesConfigProvider) (bool, []error) {
 	st := r.state
 	helm := r.helm
 
-	toRender, _, err := a.getSelectedReleases(r)
+	toRender, _, err := a.getSelectedReleases(r, false)
 	if err != nil {
 		return false, []error{err}
 	}
@@ -1870,11 +1918,12 @@ func (a *App) writeValues(r *Run, c WriteValuesConfigProvider) (bool, []error) {
 
 	releasesToWrite := map[string]state.ReleaseSpec{}
 	for _, r := range toRender {
-		id := state.ReleaseToID(&r)
-		if r.Installed != nil && !*r.Installed {
+		release := r
+		id := state.ReleaseToID(&release)
+		if release.Installed != nil && !*release.Installed {
 			continue
 		}
-		releasesToWrite[id] = r
+		releasesToWrite[id] = release
 	}
 
 	var errs []error
@@ -1894,6 +1943,7 @@ func (a *App) writeValues(r *Run, c WriteValuesConfigProvider) (bool, []error) {
 		opts := &state.WriteValuesOpts{
 			Set:                c.Set(),
 			OutputFileTemplate: c.OutputFileTemplate(),
+			SkipCleanup:        c.SkipCleanup(),
 		}
 		errs = st.WriteReleasesValues(helm, c.Values(), opts)
 	}
@@ -2021,7 +2071,7 @@ type context struct {
 }
 
 func (c context) wrapErrs(errs ...error) error {
-	if errs != nil && len(errs) > 0 {
+	if len(errs) > 0 {
 		for _, err := range errs {
 			switch e := err.(type) {
 			case *state.ReleaseError:
@@ -2032,5 +2082,39 @@ func (c context) wrapErrs(errs ...error) error {
 		}
 		return &Error{Errors: errs}
 	}
+	return nil
+}
+
+func (a *App) ShowCacheDir(c ListConfigProvider) error {
+	fmt.Printf("Cache directory: %s\n", remote.CacheDir())
+
+	if !directoryExistsAt(remote.CacheDir()) {
+		return nil
+	}
+	dirs, err := os.ReadDir(remote.CacheDir())
+	if err != nil {
+		return err
+	}
+	for _, e := range dirs {
+		fmt.Printf("- %s\n", e.Name())
+	}
+
+	return nil
+}
+
+func (a *App) CleanCacheDir(c ListConfigProvider) error {
+	if !directoryExistsAt(remote.CacheDir()) {
+		return nil
+	}
+	fmt.Printf("Cleaning up cache directory: %s\n", remote.CacheDir())
+	dirs, err := os.ReadDir(remote.CacheDir())
+	if err != nil {
+		return err
+	}
+	for _, e := range dirs {
+		fmt.Printf("- %s\n", e.Name())
+		os.RemoveAll(filepath.Join(remote.CacheDir(), e.Name()))
+	}
+
 	return nil
 }

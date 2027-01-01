@@ -16,15 +16,18 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
 	"github.com/roboll/helmfile/pkg/remote"
 
-	"github.com/roboll/helmfile/pkg/exectest"
 	"gotest.tools/v3/assert"
+
+	"github.com/roboll/helmfile/pkg/exectest"
+
+	"github.com/variantdev/vals"
 
 	"github.com/roboll/helmfile/pkg/helmexec"
 	"github.com/roboll/helmfile/pkg/state"
 	"github.com/roboll/helmfile/pkg/testhelper"
-	"github.com/variantdev/vals"
 
 	"go.uber.org/zap"
 	"gotest.tools/v3/env"
@@ -106,6 +109,7 @@ releases:
 
 	err := app.ForEachState(
 		noop,
+		false,
 		SetFilter(true),
 	)
 	if err != nil {
@@ -157,6 +161,7 @@ BAZ: 4
 
 	err := app.ForEachState(
 		Noop,
+		false,
 		SetFilter(true),
 	)
 	if err != nil {
@@ -198,6 +203,7 @@ releases:
 
 	err := app.ForEachState(
 		Noop,
+		false,
 		SetFilter(true),
 	)
 	if err == nil {
@@ -242,6 +248,7 @@ releases:
 
 	err := app.ForEachState(
 		Noop,
+		false,
 		SetFilter(true),
 	)
 	if err != nil {
@@ -293,6 +300,7 @@ releases:
 
 			err := app.ForEachState(
 				Noop,
+				false,
 				SetFilter(true),
 			)
 			if testcase.expectErr && err == nil {
@@ -359,6 +367,7 @@ releases:
 
 		err := app.ForEachState(
 			Noop,
+			false,
 			SetFilter(true),
 		)
 		if testcase.expectErr && err == nil {
@@ -413,6 +422,7 @@ releases:
 
 		err := app.ForEachState(
 			Noop,
+			false,
 			SetFilter(true),
 		)
 		if testcase.expectErr && err == nil {
@@ -495,9 +505,9 @@ releases:
 		errMsg        string
 	}{
 		{label: "name=prometheus", expectedCount: 1, expectErr: false},
-		{label: "name=", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: Malformed label: name=. Expected label in form k=v or k!=v"},
-		{label: "name!=", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: Malformed label: name!=. Expected label in form k=v or k!=v"},
-		{label: "name", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: Malformed label: name. Expected label in form k=v or k!=v"},
+		{label: "name=", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: malformed label: name=. Expected label in form k=v or k!=v"},
+		{label: "name!=", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: malformed label: name!=. Expected label in form k=v or k!=v"},
+		{label: "name", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[0]: in /path/to/helmfile.d/a1.yaml: malformed label: name. Expected label in form k=v or k!=v"},
 		// See https://github.com/roboll/helmfile/issues/193
 		{label: "duplicatedNs=yes", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[2]: in /path/to/helmfile.d/b.yaml: duplicate release \"foo\" found in namespace \"zoo\" in kubecontext \"default\": there were 2 releases named \"foo\" matching specified selector"},
 		{label: "duplicatedCtx=yes", expectedCount: 0, expectErr: true, errMsg: "in ./helmfile.yaml: in .helmfiles[2]: in /path/to/helmfile.d/b.yaml: duplicate release \"foo\" found in namespace \"zoo\" in kubecontext \"default\": there were 2 releases named \"foo\" matching specified selector"},
@@ -531,6 +541,7 @@ releases:
 
 			err := app.ForEachState(
 				collectReleases,
+				false,
 				SetFilter(true),
 			)
 			if testcase.expectErr {
@@ -774,6 +785,7 @@ func runFilterSubHelmFilesTests(testcases []struct {
 
 		err := app.ForEachState(
 			collectReleases,
+			false,
 			SetFilter(true),
 		)
 		if testcase.expectErr {
@@ -861,14 +873,13 @@ tillerNs: INLINE_TILLER_NS_2
 	processed := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			processed = append(processed, r)
-		}
+		processed = append(processed, run.state.Releases...)
 		return false, []error{}
 	}
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -970,6 +981,7 @@ releases:
 
 		err := app.ForEachState(
 			collectReleases,
+			false,
 			SetReverse(testcase.reverse),
 			SetFilter(true),
 		)
@@ -1035,6 +1047,7 @@ bar: "bar1"
 
 		err := app.ForEachState(
 			collectReleases,
+			false,
 			SetFilter(true),
 		)
 		if err != nil {
@@ -1136,9 +1149,7 @@ x:
 			actual := []state.ReleaseSpec{}
 
 			collectReleases := func(run *Run) (bool, []error) {
-				for _, r := range run.state.Releases {
-					actual = append(actual, r)
-				}
+				actual = append(actual, run.state.Releases...)
 				return false, []error{}
 			}
 			app := appWithFs(&App{
@@ -1157,6 +1168,7 @@ x:
 
 			err := app.ForEachState(
 				collectReleases,
+				false,
 				SetFilter(true),
 			)
 			if err != nil {
@@ -1190,9 +1202,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1209,6 +1219,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 	if err != nil {
@@ -1247,9 +1258,7 @@ releases:
 			actual := []state.ReleaseSpec{}
 
 			collectReleases := func(run *Run) (bool, []error) {
-				for _, r := range run.state.Releases {
-					actual = append(actual, r)
-				}
+				actual = append(actual, run.state.Releases...)
 				return false, []error{}
 			}
 			app := appWithFs(&App{
@@ -1266,6 +1275,7 @@ releases:
 
 			err := app.ForEachState(
 				collectReleases,
+				false,
 				SetFilter(true),
 			)
 			if err != nil {
@@ -1298,9 +1308,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1316,6 +1324,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -1346,9 +1355,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1364,6 +1371,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -1389,9 +1397,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1407,6 +1413,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -1432,9 +1439,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1450,6 +1455,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -1479,9 +1485,7 @@ releases:
 	actual := []state.ReleaseSpec{}
 
 	collectReleases := func(run *Run) (bool, []error) {
-		for _, r := range run.state.Releases {
-			actual = append(actual, r)
-		}
+		actual = append(actual, run.state.Releases...)
 		return false, []error{}
 	}
 	app := appWithFs(&App{
@@ -1497,6 +1501,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 
@@ -2245,9 +2250,11 @@ type configImpl struct {
 	skipCleanup bool
 	skipCRDs    bool
 	skipDeps    bool
+	skipTests   bool
 
-	skipNeeds    bool
-	includeNeeds bool
+	skipNeeds              bool
+	includeNeeds           bool
+	includeTransitiveNeeds bool
 }
 
 func (a configImpl) Selectors() []string {
@@ -2286,8 +2293,16 @@ func (c configImpl) SkipNeeds() bool {
 	return c.skipNeeds
 }
 
+func (c configImpl) SkipTests() bool {
+	return c.skipTests
+}
+
 func (c configImpl) IncludeNeeds() bool {
 	return c.includeNeeds
+}
+
+func (c configImpl) IncludeTransitiveNeeds() bool {
+	return c.includeTransitiveNeeds
 }
 
 func (c configImpl) OutputDir() string {
@@ -2315,30 +2330,32 @@ func (c configImpl) Output() string {
 }
 
 type applyConfig struct {
-	args              string
-	values            []string
-	retainValuesFiles bool
-	set               []string
-	validate          bool
-	skipCleanup       bool
-	skipCRDs          bool
-	skipDeps          bool
-	skipNeeds         bool
-	includeNeeds      bool
-	includeTests      bool
-	suppressSecrets   bool
-	showSecrets       bool
-	suppressDiff      bool
-	noColor           bool
-	context           int
-	diffOutput        string
-	concurrency       int
-	detailedExitcode  bool
-	interactive       bool
-	skipDiffOnInstall bool
-	logger            *zap.SugaredLogger
-	wait              bool
-	waitForJobs       bool
+	args                   string
+	values                 []string
+	retainValuesFiles      bool
+	set                    []string
+	validate               bool
+	skipCleanup            bool
+	skipCRDs               bool
+	skipDeps               bool
+	skipNeeds              bool
+	includeNeeds           bool
+	includeTransitiveNeeds bool
+	includeTests           bool
+	suppress               []string
+	suppressSecrets        bool
+	showSecrets            bool
+	suppressDiff           bool
+	noColor                bool
+	context                int
+	diffOutput             string
+	concurrency            int
+	detailedExitcode       bool
+	interactive            bool
+	skipDiffOnInstall      bool
+	logger                 *zap.SugaredLogger
+	wait                   bool
+	waitForJobs            bool
 }
 
 func (a applyConfig) Args() string {
@@ -2385,8 +2402,16 @@ func (c applyConfig) IncludeNeeds() bool {
 	return c.includeNeeds
 }
 
+func (c applyConfig) IncludeTransitiveNeeds() bool {
+	return c.includeTransitiveNeeds
+}
+
 func (a applyConfig) IncludeTests() bool {
 	return a.includeTests
+}
+
+func (a applyConfig) Suppress() []string {
+	return a.suppress
 }
 
 func (a applyConfig) SuppressSecrets() bool {
@@ -2438,11 +2463,16 @@ func (a applyConfig) SkipDiffOnInstall() bool {
 }
 
 type depsConfig struct {
-	skipRepos bool
+	skipRepos              bool
+	includeTransitiveNeeds bool
 }
 
 func (d depsConfig) SkipRepos() bool {
 	return d.skipRepos
+}
+
+func (d depsConfig) IncludeTransitiveNeeds() bool {
+	return d.includeTransitiveNeeds
 }
 
 func (d depsConfig) Args() string {
@@ -2452,8 +2482,6 @@ func (d depsConfig) Args() string {
 // Mocking the command-line runner
 
 type mockRunner struct {
-	output []byte
-	err    error
 }
 
 func (mock *mockRunner) ExecuteStdIn(cmd string, args []string, env map[string]string, stdin io.Reader) ([]byte, error) {
@@ -2471,16 +2499,9 @@ func MockExecer(logger *zap.SugaredLogger, kubeContext string) helmexec.Interfac
 
 // mocking helmexec.Interface
 
-type listKey struct {
-	filter string
-	flags  string
-}
-
 type mockHelmExec struct {
 	templated []mockTemplates
 	repos     []mockRepo
-
-	updateDepsCallbacks map[string]func(string) error
 }
 
 type mockTemplates struct {
@@ -2514,12 +2535,10 @@ func (helm *mockHelmExec) BuildDeps(name, chart string) error {
 }
 
 func (helm *mockHelmExec) SetExtraArgs(args ...string) {
-	return
 }
 func (helm *mockHelmExec) SetHelmBinary(bin string) {
-	return
 }
-func (helm *mockHelmExec) AddRepo(name, repository, cafile, certfile, keyfile, username, password string, managed string) error {
+func (helm *mockHelmExec) AddRepo(name, repository, cafile, certfile, keyfile, username, password string, managed string, passCredentials string, skipTLSVerify string) error {
 	helm.repos = append(helm.repos, mockRepo{Name: name})
 	return nil
 }
@@ -2657,12 +2676,15 @@ releases:
 	}
 }
 
-func TestTemplate_ApiVersions(t *testing.T) {
+func TestTemplate_ApiVersionsAndKubeVersion(t *testing.T) {
 	files := map[string]string{
 		"/path/to/helmfile.yaml": `
 apiVersions:
 - helmfile.test/v1
 - helmfile.test/v2
+
+kubeVersion: v1.21
+
 releases:
 - name: myrelease1
   chart: stable/mychart1
@@ -2671,7 +2693,7 @@ releases:
 
 	var helm = &mockHelmExec{}
 	var wantReleases = []mockTemplates{
-		{name: "myrelease1", chart: "stable/mychart1", flags: []string{"--api-versions", "helmfile.test/v1", "--api-versions", "helmfile.test/v2", "--namespace", "testNamespace", "--output-dir", "output/subdir/helmfile-[a-z0-9]{8}-myrelease1"}},
+		{name: "myrelease1", chart: "stable/mychart1", flags: []string{"--api-versions", "helmfile.test/v1", "--api-versions", "helmfile.test/v2", "--kube-version", "v1.21", "--namespace", "testNamespace", "--output-dir", "output/subdir/helmfile-[a-z0-9]{8}-myrelease1"}},
 	}
 
 	var buffer bytes.Buffer
@@ -2708,7 +2730,7 @@ releases:
 			t.Errorf("chart = [%v], want %v", helm.templated[i].chart, wantReleases[i].chart)
 		}
 		for j := range wantReleases[i].flags {
-			if j == 7 {
+			if j == 9 {
 				matched, _ := regexp.Match(wantReleases[i].flags[j], []byte(helm.templated[i].flags[j]))
 				if !matched {
 					t.Errorf("HelmState.TemplateReleases() = [%v], want %v", helm.templated[i].flags[j], wantReleases[i].flags[j])
@@ -4179,6 +4201,69 @@ merged environment: &{default map[] map[]}
 		// error cases
 		//
 		{
+			name:      "unselected release in needs",
+			loc:       location(),
+			selectors: []string{"name=foo"},
+			files: map[string]string{
+				"/path/to/helmfile.yaml": `
+releases:
+- name: bar
+  namespace: ns1
+  chart: mychart3
+- name: foo
+  chart: mychart1
+  needs:
+  - ns1/bar
+`,
+			},
+			diffs: map[exectest.DiffKey]error{
+				exectest.DiffKey{Name: "baz", Chart: "mychart3", Flags: "--kube-contextdefault--namespacens1--detailed-exitcode"}: helmexec.ExitError{Code: 2},
+				exectest.DiffKey{Name: "foo", Chart: "mychart1", Flags: "--kube-contextdefault--detailed-exitcode"}:               helmexec.ExitError{Code: 2},
+			},
+			lists:       map[exectest.ListKey]string{},
+			upgraded:    []exectest.Release{},
+			deleted:     []exectest.Release{},
+			concurrency: 1,
+			error:       `in ./helmfile.yaml: release "default//foo" depends on "default/ns1/bar" which does not match the selectors. Please add a selector like "--selector name=bar", or indicate whether to skip (--skip-needs) or include (--include-needs) these dependencies`,
+			log: `processing file "helmfile.yaml" in directory "."
+first-pass rendering starting for "helmfile.yaml.part.0": inherited=&{default map[] map[]}, overrode=<nil>
+first-pass uses: &{default map[] map[]}
+first-pass rendering output of "helmfile.yaml.part.0":
+ 0: 
+ 1: releases:
+ 2: - name: bar
+ 3:   namespace: ns1
+ 4:   chart: mychart3
+ 5: - name: foo
+ 6:   chart: mychart1
+ 7:   needs:
+ 8:   - ns1/bar
+ 9: 
+
+first-pass produced: &{default map[] map[]}
+first-pass rendering result of "helmfile.yaml.part.0": {default map[] map[]}
+vals:
+map[]
+defaultVals:[]
+second-pass rendering result of "helmfile.yaml.part.0":
+ 0: 
+ 1: releases:
+ 2: - name: bar
+ 3:   namespace: ns1
+ 4:   chart: mychart3
+ 5: - name: foo
+ 6:   chart: mychart1
+ 7:   needs:
+ 8:   - ns1/bar
+ 9: 
+
+merged environment: &{default map[] map[]}
+1 release(s) matching name=foo found in helmfile.yaml
+
+err: release "default//foo" depends on "default/ns1/bar" which does not match the selectors. Please add a selector like "--selector name=bar", or indicate whether to skip (--skip-needs) or include (--include-needs) these dependencies
+`,
+		},
+		{
 			name: "non-existent release in needs",
 			loc:  location(),
 			files: map[string]string{
@@ -4190,18 +4275,18 @@ releases:
 - name: foo
   chart: mychart1
   needs:
-  - bar
+  - ns1/bar
 `,
 			},
 			diffs: map[exectest.DiffKey]error{
-				exectest.DiffKey{Name: "baz", Chart: "mychart3", Flags: "--kube-contextdefault--namespacens1--detailed-exitcode"}: helmexec.ExitError{Code: 2},
+				exectest.DiffKey{Name: "bar", Chart: "mychart3", Flags: "--kube-contextdefault--namespacens1--detailed-exitcode"}: helmexec.ExitError{Code: 2},
 				exectest.DiffKey{Name: "foo", Chart: "mychart1", Flags: "--kube-contextdefault--detailed-exitcode"}:               helmexec.ExitError{Code: 2},
 			},
 			lists:       map[exectest.ListKey]string{},
 			upgraded:    []exectest.Release{},
 			deleted:     []exectest.Release{},
 			concurrency: 1,
-			error:       `in ./helmfile.yaml: release "default//foo" depends on "default//bar" which does not match the selectors. Please add a selector like "--selector name=bar", or indicate whether to skip (--skip-needs) or include (--include-needs) these dependencies`,
+			error:       "in ./helmfile.yaml: release(s) \"default//foo\" depend(s) on an undefined release \"default/ns1/bar\". Perhaps you made a typo in \"needs\" or forgot defining a release named \"bar\" with appropriate \"namespace\" and \"kubeContext\"?",
 			log: `processing file "helmfile.yaml" in directory "."
 first-pass rendering starting for "helmfile.yaml.part.0": inherited=&{default map[] map[]}, overrode=<nil>
 first-pass uses: &{default map[] map[]}
@@ -4214,7 +4299,7 @@ first-pass rendering output of "helmfile.yaml.part.0":
  5: - name: foo
  6:   chart: mychart1
  7:   needs:
- 8:   - bar
+ 8:   - ns1/bar
  9: 
 
 first-pass produced: &{default map[] map[]}
@@ -4231,13 +4316,85 @@ second-pass rendering result of "helmfile.yaml.part.0":
  5: - name: foo
  6:   chart: mychart1
  7:   needs:
- 8:   - bar
+ 8:   - ns1/bar
  9: 
 
 merged environment: &{default map[] map[]}
 2 release(s) found in helmfile.yaml
 
-err: release "default//foo" depends on "default//bar" which does not match the selectors. Please add a selector like "--selector name=bar", or indicate whether to skip (--skip-needs) or include (--include-needs) these dependencies
+err: release(s) "default//foo" depend(s) on an undefined release "default/ns1/bar". Perhaps you made a typo in "needs" or forgot defining a release named "bar" with appropriate "namespace" and "kubeContext"?
+`,
+		},
+		{
+			name: "duplicate releases",
+			loc:  location(),
+			files: map[string]string{
+				"/path/to/helmfile.yaml": `
+releases:
+- name: bar
+  namespace: ns1
+  chart: mychart3
+- name: foo
+  chart: mychart2
+  needs:
+  - ns1/bar
+- name: foo
+  chart: mychart1
+  needs:
+  - ns1/bar
+`,
+			},
+			diffs: map[exectest.DiffKey]error{
+				exectest.DiffKey{Name: "bar", Chart: "mychart3", Flags: "--kube-contextdefault--namespacens1--detailed-exitcode"}: helmexec.ExitError{Code: 2},
+				exectest.DiffKey{Name: "foo", Chart: "mychart1", Flags: "--kube-contextdefault--detailed-exitcode"}:               helmexec.ExitError{Code: 2},
+			},
+			lists:       map[exectest.ListKey]string{},
+			upgraded:    []exectest.Release{},
+			deleted:     []exectest.Release{},
+			concurrency: 1,
+			error:       "in ./helmfile.yaml: found 2 duplicate releases with ID \"default//foo\"",
+			log: `processing file "helmfile.yaml" in directory "."
+first-pass rendering starting for "helmfile.yaml.part.0": inherited=&{default map[] map[]}, overrode=<nil>
+first-pass uses: &{default map[] map[]}
+first-pass rendering output of "helmfile.yaml.part.0":
+ 0: 
+ 1: releases:
+ 2: - name: bar
+ 3:   namespace: ns1
+ 4:   chart: mychart3
+ 5: - name: foo
+ 6:   chart: mychart2
+ 7:   needs:
+ 8:   - ns1/bar
+ 9: - name: foo
+10:   chart: mychart1
+11:   needs:
+12:   - ns1/bar
+13: 
+
+first-pass produced: &{default map[] map[]}
+first-pass rendering result of "helmfile.yaml.part.0": {default map[] map[]}
+vals:
+map[]
+defaultVals:[]
+second-pass rendering result of "helmfile.yaml.part.0":
+ 0: 
+ 1: releases:
+ 2: - name: bar
+ 3:   namespace: ns1
+ 4:   chart: mychart3
+ 5: - name: foo
+ 6:   chart: mychart2
+ 7:   needs:
+ 8:   - ns1/bar
+ 9: - name: foo
+10:   chart: mychart1
+11:   needs:
+12:   - ns1/bar
+13: 
+
+merged environment: &{default map[] map[]}
+err: found 2 duplicate releases with ID "default//foo"
 `,
 		},
 	}
@@ -4482,7 +4639,8 @@ See https://github.com/roboll/helmfile/issues/878 for more information.
 				}, tc.files)
 
 				depsErr := app.Deps(depsConfig{
-					skipRepos: false,
+					skipRepos:              false,
+					includeTransitiveNeeds: false,
 				})
 
 				if tc.error == "" && depsErr != nil {
@@ -4528,7 +4686,10 @@ func captureStdout(f func()) string {
 	go func() {
 		var buf bytes.Buffer
 		wg.Done()
-		io.Copy(&buf, reader)
+		_, err = io.Copy(&buf, reader)
+		if err != nil {
+			panic(err)
+		}
 		out <- buf.String()
 	}()
 	wg.Wait()
@@ -4629,6 +4790,11 @@ func TestList(t *testing.T) {
 		"/path/to/helmfile.d/first.yaml": `
 commonLabels:
   common: label
+environments:
+  default:
+    values:
+     - myrelease2:
+         enabled: false
 releases:
 - name: myrelease1
   chart: mychart1
@@ -4637,6 +4803,7 @@ releases:
     id: myrelease1
 - name: myrelease2
   chart: mychart1
+  condition: myrelease2.enabled
 `,
 		"/path/to/helmfile.d/second.yaml": `
 releases:
@@ -4672,18 +4839,24 @@ releases:
 		assert.NilError(t, err)
 	})
 
-	expected := `NAME      	NAMESPACE	ENABLED	LABELS                    	CHART   	VERSION
-myrelease1	         	false  	common:label,id:myrelease1	mychart1	       
-myrelease2	         	true   	common:label              	mychart1	       
-myrelease3	         	true   	                          	mychart1	       
-myrelease4	         	true   	id:myrelease1             	mychart1	       
+	expected := `NAME      	NAMESPACE	ENABLED	INSTALLED	LABELS                    	CHART   	VERSION
+myrelease1	         	true   	false    	common:label,id:myrelease1	mychart1	       
+myrelease2	         	false  	true     	common:label              	mychart1	       
+myrelease3	         	true   	true     	                          	mychart1	       
+myrelease4	         	true   	true     	id:myrelease1             	mychart1	       
 `
+
 	assert.Equal(t, expected, out)
 }
 
 func TestListWithJsonOutput(t *testing.T) {
 	files := map[string]string{
 		"/path/to/helmfile.d/first.yaml": `
+environments:
+  default:
+    values:
+     - myrelease2:
+         enabled: false
 releases:
 - name: myrelease1
   chart: mychart1
@@ -4692,6 +4865,7 @@ releases:
     id: myrelease1
 - name: myrelease2
   chart: mychart1
+  condition: myrelease2.enabled
 `,
 		"/path/to/helmfile.d/second.yaml": `
 releases:
@@ -4729,7 +4903,7 @@ releases:
 		assert.NilError(t, err)
 	})
 
-	expected := `[{"name":"myrelease1","namespace":"","enabled":false,"labels":"id:myrelease1","chart":"mychart1","version":""},{"name":"myrelease2","namespace":"","enabled":true,"labels":"","chart":"mychart1","version":""},{"name":"myrelease3","namespace":"","enabled":true,"labels":"","chart":"mychart1","version":""},{"name":"myrelease4","namespace":"","enabled":true,"labels":"id:myrelease1","chart":"mychart1","version":""}]
+	expected := `[{"name":"myrelease1","namespace":"","enabled":true,"installed":false,"labels":"id:myrelease1","chart":"mychart1","version":""},{"name":"myrelease2","namespace":"","enabled":false,"installed":true,"labels":"","chart":"mychart1","version":""},{"name":"myrelease3","namespace":"","enabled":true,"installed":true,"labels":"","chart":"mychart1","version":""},{"name":"myrelease4","namespace":"","enabled":true,"installed":true,"labels":"id:myrelease1","chart":"mychart1","version":""}]
 `
 	assert.Equal(t, expected, out)
 }
@@ -4777,6 +4951,7 @@ releases:
 
 	err := app.ForEachState(
 		collectReleases,
+		false,
 		SetFilter(true),
 	)
 	if err != nil {

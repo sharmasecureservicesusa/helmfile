@@ -60,7 +60,12 @@ type ReleaseSetSpec struct {
 	CommonLabels        map[string]string `yaml:"commonLabels,omitempty"`
 	Releases            []ReleaseSpec     `yaml:"releases,omitempty"`
 	Selectors           []string          `yaml:"-"`
-	ApiVersions         []string          `yaml:"apiVersions,omitempty"`
+
+	// Capabilities.APIVersions
+	ApiVersions []string `yaml:"apiVersions,omitempty"`
+
+	// Capabilities.KubeVersion
+	KubeVersion string `yaml:"kubeVersion,omitempty"`
 
 	// Hooks is a list of extension points paired with operations, that are executed in specific points of the lifecycle of releases defined in helmfile
 	Hooks []event.Hook `yaml:"hooks,omitempty"`
@@ -96,7 +101,6 @@ type HelmState struct {
 	tempDir           func(string, string) (string, error)
 	directoryExistsAt func(string) bool
 
-	runner      helmexec.Runner
 	valsRuntime vals.Evaluator
 
 	// RenderedValues is the helmfile-wide values that is `.Values`
@@ -163,15 +167,17 @@ type HelmSpec struct {
 
 // RepositorySpec that defines values for a helm repo
 type RepositorySpec struct {
-	Name     string `yaml:"name,omitempty"`
-	URL      string `yaml:"url,omitempty"`
-	CaFile   string `yaml:"caFile,omitempty"`
-	CertFile string `yaml:"certFile,omitempty"`
-	KeyFile  string `yaml:"keyFile,omitempty"`
-	Username string `yaml:"username,omitempty"`
-	Password string `yaml:"password,omitempty"`
-	Managed  string `yaml:"managed,omitempty"`
-	OCI      bool   `yaml:"oci,omitempty"`
+	Name            string `yaml:"name,omitempty"`
+	URL             string `yaml:"url,omitempty"`
+	CaFile          string `yaml:"caFile,omitempty"`
+	CertFile        string `yaml:"certFile,omitempty"`
+	KeyFile         string `yaml:"keyFile,omitempty"`
+	Username        string `yaml:"username,omitempty"`
+	Password        string `yaml:"password,omitempty"`
+	Managed         string `yaml:"managed,omitempty"`
+	OCI             bool   `yaml:"oci,omitempty"`
+	PassCredentials string `yaml:"passCredentials,omitempty"`
+	SkipTLSVerify   string `yaml:"skipTLSVerify,omitempty"`
 }
 
 // ReleaseSpec defines the structure of a helm release
@@ -246,6 +252,12 @@ type ReleaseSpec struct {
 
 	ValuesTemplate    []interface{} `yaml:"valuesTemplate,omitempty"`
 	SetValuesTemplate []SetValue    `yaml:"setTemplate,omitempty"`
+
+	// Capabilities.APIVersions
+	ApiVersions []string `yaml:"apiVersions,omitempty"`
+
+	// Capabilities.KubeVersion
+	KubeVersion string `yaml:"kubeVersion,omitempty"`
 
 	// The 'env' section is not really necessary any longer, as 'set' would now provide the same functionality
 	EnvValues []SetValue `yaml:"env,omitempty"`
@@ -392,39 +404,9 @@ func (st *HelmState) ApplyOverrides(spec *ReleaseSpec) {
 
 type RepoUpdater interface {
 	IsHelm3() bool
-	AddRepo(name, repository, cafile, certfile, keyfile, username, password string, managed string) error
+	AddRepo(name, repository, cafile, certfile, keyfile, username, password string, managed string, passCredentials string, skipTLSVerify string) error
 	UpdateRepo() error
 	RegistryLogin(name string, username string, password string) error
-}
-
-// getRepositoriesToSync returns the names of repositories to be updated
-func (st *HelmState) getRepositoriesToSync() (map[string]bool, error) {
-	releases, err := st.GetSelectedReleasesWithOverrides()
-	if err != nil {
-		return nil, err
-	}
-
-	repositoriesToUpdate := map[string]bool{}
-
-	if len(releases) == 0 {
-		for _, repo := range st.Repositories {
-			repositoriesToUpdate[repo.Name] = true
-		}
-
-		return repositoriesToUpdate, nil
-	}
-
-	for _, release := range releases {
-		if release.Installed == nil || *release.Installed {
-			chart := strings.Split(release.Chart, "/")
-			if len(chart) == 1 {
-				continue
-			}
-			repositoriesToUpdate[chart[0]] = true
-		}
-	}
-
-	return repositoriesToUpdate, nil
 }
 
 func (st *HelmState) SyncRepos(helm RepoUpdater, shouldSkip map[string]bool) ([]string, error) {
@@ -441,7 +423,7 @@ func (st *HelmState) SyncRepos(helm RepoUpdater, shouldSkip map[string]bool) ([]
 				err = helm.RegistryLogin(repo.URL, username, password)
 			}
 		} else {
-			err = helm.AddRepo(repo.Name, repo.URL, repo.CaFile, repo.CertFile, repo.KeyFile, repo.Username, repo.Password, repo.Managed)
+			err = helm.AddRepo(repo.Name, repo.URL, repo.CaFile, repo.CertFile, repo.KeyFile, repo.Username, repo.Password, repo.Managed, repo.PassCredentials, repo.SkipTLSVerify)
 		}
 
 		if err != nil {
@@ -491,7 +473,7 @@ func (st *HelmState) prepareSyncReleases(helm helmexec.Interface, additionalValu
 	}
 
 	releases := []*ReleaseSpec{}
-	for i, _ := range st.Releases {
+	for i := range st.Releases {
 		releases = append(releases, &st.Releases[i])
 	}
 
@@ -582,14 +564,12 @@ func (st *HelmState) prepareSyncReleases(helm helmexec.Interface, additionalValu
 		},
 		func() {
 			for i := 0; i < numReleases; {
-				select {
-				case r := <-results:
-					for _, e := range r.errors {
-						errs = append(errs, e)
-					}
-					res = append(res, r)
-					i++
+				r := <-results
+				for _, e := range r.errors {
+					errs = append(errs, e)
 				}
+				res = append(res, r)
+				i++
 			}
 		},
 	)
@@ -766,12 +746,10 @@ func (st *HelmState) DeleteReleasesForSync(affectedReleases *AffectedReleases, h
 		},
 		func() {
 			for i := 0; i < len(releases); {
-				select {
-				case res := <-results:
-					if len(res.errors) > 0 {
-						for _, e := range res.errors {
-							errs = append(errs, e)
-						}
+				res := <-results
+				if len(res.errors) > 0 {
+					for _, e := range res.errors {
+						errs = append(errs, e)
 					}
 				}
 				i++
@@ -793,15 +771,13 @@ func (st *HelmState) SyncReleases(affectedReleases *AffectedReleases, helm helme
 
 	preps, prepErrs := st.prepareSyncReleases(helm, additionalValues, workerLimit, opts)
 
-	defer func() {
-		if opts.SkipCleanup {
-			return
-		}
-
-		for _, p := range preps {
-			st.removeFiles(p.files)
-		}
-	}()
+	if !opts.SkipCleanup {
+		defer func() {
+			for _, p := range preps {
+				st.removeFiles(p.files)
+			}
+		}()
+	}
 
 	if len(prepErrs) > 0 {
 		return prepErrs
@@ -880,11 +856,19 @@ func (st *HelmState) SyncReleases(affectedReleases *AffectedReleases, helm helme
 				}
 
 				if _, err := st.triggerPostsyncEvent(release, relErr, "sync"); err != nil {
-					st.logger.Warnf("warn: %v\n", err)
+					if relErr == nil {
+						relErr = newReleaseFailedError(release, err)
+					} else {
+						st.logger.Warnf("warn: %v\n", err)
+					}
 				}
 
 				if _, err := st.TriggerCleanupEvent(release, "sync"); err != nil {
-					st.logger.Warnf("warn: %v\n", err)
+					if relErr == nil {
+						relErr = newReleaseFailedError(release, err)
+					} else {
+						st.logger.Warnf("warn: %v\n", err)
+					}
 				}
 
 				if relErr == nil {
@@ -896,12 +880,10 @@ func (st *HelmState) SyncReleases(affectedReleases *AffectedReleases, helm helme
 		},
 		func() {
 			for i := 0; i < len(preps); {
-				select {
-				case res := <-results:
-					if len(res.errors) > 0 {
-						for _, e := range res.errors {
-							errs = append(errs, e)
-						}
+				res := <-results
+				if len(res.errors) > 0 {
+					for _, e := range res.errors {
+						errs = append(errs, e)
 					}
 				}
 				i++
@@ -965,10 +947,14 @@ type ChartPrepareOptions struct {
 	SkipDeps      bool
 	SkipResolve   bool
 	SkipCleanup   bool
-	IncludeCRDs   *bool
-	Wait          bool
-	WaitForJobs   bool
-	OutputDir     string
+	// Validate is a helm-3-only option. When it is set to true, it configures chartify to pass --validate to helm-template run by it.
+	// It's required when one of your chart relies on Capabilities.APIVersions in a template
+	Validate               bool
+	IncludeCRDs            *bool
+	Wait                   bool
+	WaitForJobs            bool
+	OutputDir              string
+	IncludeTransitiveNeeds bool
 }
 
 type chartPrepareResult struct {
@@ -1022,7 +1008,7 @@ func (st *HelmState) PrepareCharts(helm helmexec.Interface, dir string, concurre
 
 		// This and releasesNeedCharts ensures that we run operations like helm-dep-build and prepare-hook calls only on
 		// releases that are (1) selected by the selectors and (2) to be installed.
-		selected, err = st.GetSelectedReleasesWithOverrides()
+		selected, err = st.GetSelectedReleasesWithOverrides(opts.IncludeTransitiveNeeds)
 		if err != nil {
 			return nil, []error{err}
 		}
@@ -1141,8 +1127,12 @@ func (st *HelmState) PrepareCharts(helm helmexec.Interface, dir string, concurre
 					if opts.IncludeCRDs != nil {
 						includeCRDs = *opts.IncludeCRDs
 					}
-
 					chartifyOpts.IncludeCRDs = includeCRDs
+
+					chartifyOpts.Validate = opts.Validate
+
+					chartifyOpts.KubeVersion = release.KubeVersion
+					chartifyOpts.ApiVersions = release.ApiVersions
 
 					out, err := c.Chartify(release.Name, chartPath, chartify.WithChartifyOpts(chartifyOpts))
 					if err != nil {
@@ -1323,6 +1313,7 @@ type TemplateOpts struct {
 	SkipCleanup       bool
 	OutputDirTemplate string
 	IncludeCRDs       bool
+	SkipTests         bool
 }
 
 type TemplateOpt interface{ Apply(*TemplateOpts) }
@@ -1353,13 +1344,9 @@ func (st *HelmState) TemplateReleases(helm helmexec.Interface, outputDir string,
 
 		flags, files, err := st.flagsForTemplate(helm, release, 0)
 
-		defer func() {
-			if opts.SkipCleanup {
-				return
-			}
-
-			st.removeFiles(files)
-		}()
+		if !opts.SkipCleanup {
+			defer st.removeFiles(files)
+		}
 
 		if err != nil {
 			errs = append(errs, err)
@@ -1405,6 +1392,10 @@ func (st *HelmState) TemplateReleases(helm helmexec.Interface, outputDir string,
 			flags = append(flags, "--include-crds")
 		}
 
+		if opts.SkipTests {
+			flags = append(flags, "--skip-tests")
+		}
+
 		if len(errs) == 0 {
 			if err := helm.TemplateRelease(release.Name, release.Chart, flags...); err != nil {
 				errs = append(errs, err)
@@ -1426,6 +1417,7 @@ func (st *HelmState) TemplateReleases(helm helmexec.Interface, outputDir string,
 type WriteValuesOpts struct {
 	Set                []string
 	OutputFileTemplate string
+	SkipCleanup        bool
 }
 
 type WriteValuesOpt interface{ Apply(*WriteValuesOpts) }
@@ -1455,9 +1447,9 @@ func (st *HelmState) WriteReleasesValues(helm helmexec.Interface, additionalValu
 			return []error{err}
 		}
 
-		defer func() {
-			st.removeFiles(generatedFiles)
-		}()
+		if !opts.SkipCleanup {
+			defer st.removeFiles(generatedFiles)
+		}
 
 		for _, value := range additionalValues {
 			valfile, err := filepath.Abs(value)
@@ -1468,7 +1460,6 @@ func (st *HelmState) WriteReleasesValues(helm helmexec.Interface, additionalValu
 			if _, err := os.Stat(valfile); os.IsNotExist(err) {
 				return []error{err}
 			}
-			generatedFiles = append(generatedFiles, valfile)
 		}
 
 		outputValuesFile, err := st.GenerateOutputFilePath(release, opts.OutputFileTemplate)
@@ -1484,7 +1475,7 @@ func (st *HelmState) WriteReleasesValues(helm helmexec.Interface, additionalValu
 
 		merged := map[string]interface{}{}
 
-		for _, f := range generatedFiles {
+		for _, f := range append(generatedFiles, additionalValues...) {
 			src := map[string]interface{}{}
 
 			srcBytes, err := st.readFile(f)
@@ -1521,7 +1512,8 @@ func (st *HelmState) WriteReleasesValues(helm helmexec.Interface, additionalValu
 }
 
 type LintOpts struct {
-	Set []string
+	Set         []string
+	SkipCleanup bool
 }
 
 type LintOpt interface{ Apply(*LintOpts) }
@@ -1555,7 +1547,9 @@ func (st *HelmState) LintReleases(helm helmexec.Interface, additionalValues []st
 
 		flags, files, err := st.flagsForLint(helm, &release, 0)
 
-		defer st.removeFiles(files)
+		if !opts.SkipCleanup {
+			defer st.removeFiles(files)
+		}
 
 		if err != nil {
 			errs = append(errs, err)
@@ -1610,7 +1604,7 @@ type diffPrepareResult struct {
 	upgradeDueToSkippedDiff bool
 }
 
-func (st *HelmState) prepareDiffReleases(helm helmexec.Interface, additionalValues []string, concurrency int, detailedExitCode, includeTests, suppressSecrets bool, showSecrets bool, opt ...DiffOpt) ([]diffPrepareResult, []error) {
+func (st *HelmState) prepareDiffReleases(helm helmexec.Interface, additionalValues []string, concurrency int, detailedExitCode bool, includeTests bool, suppress []string, suppressSecrets bool, showSecrets bool, opt ...DiffOpt) ([]diffPrepareResult, []error) {
 	opts := &DiffOpts{}
 	for _, o := range opt {
 		o.Apply(opts)
@@ -1640,7 +1634,7 @@ func (st *HelmState) prepareDiffReleases(helm helmexec.Interface, additionalValu
 	}
 
 	releases := []*ReleaseSpec{}
-	for i, _ := range st.Releases {
+	for i := range st.Releases {
 		if !st.Releases[i].Desired() {
 			continue
 		}
@@ -1711,6 +1705,10 @@ func (st *HelmState) prepareDiffReleases(helm helmexec.Interface, additionalValu
 					flags = append(flags, "--include-tests")
 				}
 
+				for _, s := range suppress {
+					flags = append(flags, "--suppress", s)
+				}
+
 				if suppressSecrets {
 					flags = append(flags, "--suppress-secrets")
 				}
@@ -1728,7 +1726,7 @@ func (st *HelmState) prepareDiffReleases(helm helmexec.Interface, additionalValu
 				}
 
 				if opts.Output != "" {
-					flags = append(flags, "--output", fmt.Sprintf("%s", opts.Output))
+					flags = append(flags, "--output", opts.Output)
 				}
 
 				if opts.Set != nil {
@@ -1805,13 +1803,11 @@ func (st *HelmState) createHelmContextWithWriter(spec *ReleaseSpec, w io.Writer)
 }
 
 type DiffOpts struct {
-	Context int
-	Output  string
-	NoColor bool
-	Set     []string
-
-	SkipCleanup bool
-
+	Context           int
+	Output            string
+	NoColor           bool
+	Set               []string
+	SkipCleanup       bool
 	SkipDiffOnInstall bool
 }
 
@@ -1829,23 +1825,21 @@ type DiffOpt interface{ Apply(*DiffOpts) }
 // For example, terraform-provider-helmfile runs a helmfile-diff on `terraform plan` and another on `terraform apply`.
 // `terraform`, by design, fails when helmfile-diff outputs were not equivalent.
 // Stabilized helmfile-diff output rescues that.
-func (st *HelmState) DiffReleases(helm helmexec.Interface, additionalValues []string, workerLimit int, detailedExitCode, includeTests, suppressSecrets, showSecrets, suppressDiff, triggerCleanupEvents bool, opt ...DiffOpt) ([]ReleaseSpec, []error) {
+func (st *HelmState) DiffReleases(helm helmexec.Interface, additionalValues []string, workerLimit int, detailedExitCode bool, includeTests bool, suppress []string, suppressSecrets, showSecrets, suppressDiff, triggerCleanupEvents bool, opt ...DiffOpt) ([]ReleaseSpec, []error) {
 	opts := &DiffOpts{}
 	for _, o := range opt {
 		o.Apply(opts)
 	}
 
-	preps, prepErrs := st.prepareDiffReleases(helm, additionalValues, workerLimit, detailedExitCode, includeTests, suppressSecrets, showSecrets, opts)
+	preps, prepErrs := st.prepareDiffReleases(helm, additionalValues, workerLimit, detailedExitCode, includeTests, suppress, suppressSecrets, showSecrets, opts)
 
-	defer func() {
-		if opts.SkipCleanup {
-			return
-		}
-
-		for _, p := range preps {
-			st.removeFiles(p.files)
-		}
-	}()
+	if !opts.SkipCleanup {
+		defer func() {
+			for _, p := range preps {
+				st.removeFiles(p.files)
+			}
+		}()
+	}
 
 	if len(prepErrs) > 0 {
 		return []ReleaseSpec{}, prepErrs
@@ -1913,8 +1907,11 @@ func (st *HelmState) DiffReleases(helm helmexec.Interface, additionalValues []st
 	)
 
 	for _, p := range preps {
-		if stdout, ok := outputs[ReleaseToID(p.release)]; ok {
+		id := ReleaseToID(p.release)
+		if stdout, ok := outputs[id]; ok {
 			fmt.Print(stdout.String())
+		} else {
+			panic(fmt.Sprintf("missing output for release %s", id))
 		}
 	}
 
@@ -2035,24 +2032,23 @@ func (st *HelmState) Clean() []error {
 func (st *HelmState) GetReleasesWithOverrides() []ReleaseSpec {
 	var rs []ReleaseSpec
 	for _, r := range st.Releases {
-		var spec ReleaseSpec
-		spec = r
+		spec := r
 		st.ApplyOverrides(&spec)
 		rs = append(rs, spec)
 	}
 	return rs
 }
 
-func (st *HelmState) SelectReleasesWithOverrides() ([]Release, error) {
+func (st *HelmState) SelectReleasesWithOverrides(includeTransitiveNeeds bool) ([]Release, error) {
 	values := st.Values()
-	rs, err := markExcludedReleases(st.GetReleasesWithOverrides(), st.Selectors, st.CommonLabels, values)
+	rs, err := markExcludedReleases(st.GetReleasesWithOverrides(), st.Selectors, st.CommonLabels, values, includeTransitiveNeeds)
 	if err != nil {
 		return nil, err
 	}
 	return rs, nil
 }
 
-func markExcludedReleases(releases []ReleaseSpec, selectors []string, commonLabels map[string]string, values map[string]interface{}) ([]Release, error) {
+func markExcludedReleases(releases []ReleaseSpec, selectors []string, commonLabels map[string]string, values map[string]interface{}, includeTransitiveNeeds bool) ([]Release, error) {
 	var filteredReleases []Release
 	filters := []ReleaseFilter{}
 	for _, label := range selectors {
@@ -2087,34 +2083,85 @@ func markExcludedReleases(releases []ReleaseSpec, selectors []string, commonLabe
 			}
 		}
 		var conditionMatch bool
-		if len(r.Condition) > 0 {
-			conditionSplit := strings.Split(r.Condition, ".")
-			if len(conditionSplit) != 2 {
-				return nil, fmt.Errorf("Condition value must be in the form 'foo.enabled' where 'foo' can be modified as necessary")
-			}
-			if v, ok := values[conditionSplit[0]]; ok {
-				if v == nil {
-					panic(fmt.Sprintf("environment values field '%s' is nil", conditionSplit[0]))
-				}
-				if v.(map[string]interface{})["enabled"] == true {
-					conditionMatch = true
-				}
-			} else {
-				panic(fmt.Sprintf("environment values does not contain field '%s'", conditionSplit[0]))
-			}
+		conditionMatch, err := ConditionEnabled(r, values)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse condition in release %s: %w", r.Name, err)
 		}
 		res := Release{
 			ReleaseSpec: r,
-			Filtered:    (len(filters) > 0 && !filterMatch) || (len(r.Condition) > 0 && !conditionMatch),
+			Filtered:    (len(filters) > 0 && !filterMatch) || (!conditionMatch),
 		}
 		filteredReleases = append(filteredReleases, res)
 	}
-
+	if includeTransitiveNeeds {
+		unmarkNeedsAndTransitives(filteredReleases, releases)
+	}
 	return filteredReleases, nil
 }
 
-func (st *HelmState) GetSelectedReleasesWithOverrides() ([]ReleaseSpec, error) {
-	filteredReleases, err := st.SelectReleasesWithOverrides()
+func ConditionEnabled(r ReleaseSpec, values map[string]interface{}) (bool, error) {
+	var conditionMatch bool
+	if len(r.Condition) == 0 {
+		return true, nil
+	}
+	conditionSplit := strings.Split(r.Condition, ".")
+	if len(conditionSplit) != 2 {
+		return false, fmt.Errorf("Condition value must be in the form 'foo.enabled' where 'foo' can be modified as necessary")
+	}
+	if v, ok := values[conditionSplit[0]]; ok {
+		if v == nil {
+			panic(fmt.Sprintf("environment values field '%s' is nil", conditionSplit[0]))
+		}
+		if v.(map[string]interface{})["enabled"] == true {
+			conditionMatch = true
+		}
+	} else {
+		panic(fmt.Sprintf("environment values does not contain field '%s'", conditionSplit[0]))
+	}
+
+	return conditionMatch, nil
+}
+
+func unmarkNeedsAndTransitives(filteredReleases []Release, allReleases []ReleaseSpec) {
+	needsWithTranstives := collectAllNeedsWithTransitives(filteredReleases, allReleases)
+	unmarkReleases(needsWithTranstives, filteredReleases)
+}
+
+func collectAllNeedsWithTransitives(filteredReleases []Release, allReleases []ReleaseSpec) map[string]struct{} {
+	needsWithTranstives := map[string]struct{}{}
+	for _, r := range filteredReleases {
+		if !r.Filtered {
+			collectNeedsWithTransitives(r.ReleaseSpec, allReleases, needsWithTranstives)
+		}
+	}
+	return needsWithTranstives
+}
+
+func unmarkReleases(toUnmark map[string]struct{}, releases []Release) {
+	for i, r := range releases {
+		if _, ok := toUnmark[ReleaseToID(&r.ReleaseSpec)]; ok {
+			releases[i].Filtered = false
+		}
+	}
+}
+
+func collectNeedsWithTransitives(release ReleaseSpec, allReleases []ReleaseSpec, needsWithTranstives map[string]struct{}) {
+	for _, id := range release.Needs {
+		if _, exists := needsWithTranstives[id]; !exists {
+			needsWithTranstives[id] = struct{}{}
+			releaseParts := strings.Split(id, "/")
+			releaseName := releaseParts[len(releaseParts)-1]
+			for _, r := range allReleases {
+				if r.Name == releaseName {
+					collectNeedsWithTransitives(r, allReleases, needsWithTranstives)
+				}
+			}
+		}
+	}
+}
+
+func (st *HelmState) GetSelectedReleasesWithOverrides(includeTransitiveNeeds bool) ([]ReleaseSpec, error) {
+	filteredReleases, err := st.SelectReleasesWithOverrides(includeTransitiveNeeds)
 	if err != nil {
 		return nil, err
 	}
@@ -2129,8 +2176,8 @@ func (st *HelmState) GetSelectedReleasesWithOverrides() ([]ReleaseSpec, error) {
 }
 
 // FilterReleases allows for the execution of helm commands against a subset of the releases in the helmfile.
-func (st *HelmState) FilterReleases() error {
-	releases, err := st.GetSelectedReleasesWithOverrides()
+func (st *HelmState) FilterReleases(includeTransitiveNeeds bool) error {
+	releases, err := st.GetSelectedReleasesWithOverrides(includeTransitiveNeeds)
 	if err != nil {
 		return err
 	}
@@ -2205,7 +2252,7 @@ func (st *HelmState) ResolveDeps() (*HelmState, error) {
 }
 
 // UpdateDeps wrapper for updating dependencies on the releases
-func (st *HelmState) UpdateDeps(helm helmexec.Interface) []error {
+func (st *HelmState) UpdateDeps(helm helmexec.Interface, includeTransitiveNeeds bool) []error {
 	var selected []ReleaseSpec
 
 	if len(st.Selectors) > 0 {
@@ -2213,7 +2260,7 @@ func (st *HelmState) UpdateDeps(helm helmexec.Interface) []error {
 
 		// This and releasesNeedCharts ensures that we run operations like helm-dep-build and prepare-hook calls only on
 		// releases that are (1) selected by the selectors and (2) to be installed.
-		selected, err = st.GetSelectedReleasesWithOverrides()
+		selected, err = st.GetSelectedReleasesWithOverrides(includeTransitiveNeeds)
 		if err != nil {
 			return []error{err}
 		}
@@ -2252,15 +2299,10 @@ func (st *HelmState) UpdateDeps(helm helmexec.Interface) []error {
 	return nil
 }
 
-func chartNameWithoutRepository(chart string) string {
-	chartSplit := strings.Split(chart, "/")
-	return chartSplit[len(chartSplit)-1]
-}
-
 // find "Chart.yaml"
 func findChartDirectory(topLevelDir string) (string, error) {
 	var files []string
-	filepath.Walk(topLevelDir, func(path string, f os.FileInfo, err error) error {
+	err := filepath.Walk(topLevelDir, func(path string, f os.FileInfo, err error) error {
 		if err != nil {
 			return fmt.Errorf("error walking through %s: %v", path, err)
 		}
@@ -2272,6 +2314,9 @@ func findChartDirectory(topLevelDir string) (string, error) {
 		}
 		return nil
 	})
+	if err != nil {
+		return topLevelDir, err
+	}
 	// Sort to get the shortest path
 	sort.Strings(files)
 	if len(files) > 0 {
@@ -2279,15 +2324,13 @@ func findChartDirectory(topLevelDir string) (string, error) {
 		return first, nil
 	}
 
-	return topLevelDir, errors.New("No Chart.yaml found")
+	return topLevelDir, errors.New("no Chart.yaml found")
 }
 
 // appendConnectionFlags append all the helm command-line flags related to K8s API and Tiller connection including the kubecontext
 func (st *HelmState) appendConnectionFlags(flags []string, helm helmexec.Interface, release *ReleaseSpec) []string {
 	adds := st.connectionFlags(helm, release)
-	for _, a := range adds {
-		flags = append(flags, a)
-	}
+	flags = append(flags, adds...)
 	return flags
 }
 
@@ -2439,7 +2482,7 @@ func (st *HelmState) flagsForTemplate(helm helmexec.Interface, release *ReleaseS
 		return nil, nil, err
 	}
 
-	flags = st.appendApiVersionsFlags(flags)
+	flags = st.appendApiVersionsFlags(flags, release)
 
 	common, files, err := st.namespaceAndValuesFlags(helm, release, workerIndex)
 	if err != nil {
@@ -2501,10 +2544,15 @@ func (st *HelmState) chartVersionFlags(release *ReleaseSpec) []string {
 	return flags
 }
 
-func (st *HelmState) appendApiVersionsFlags(flags []string) []string {
-	for _, a := range st.ApiVersions {
+func (st *HelmState) appendApiVersionsFlags(flags []string, r *ReleaseSpec) []string {
+	for _, a := range r.ApiVersions {
 		flags = append(flags, "--api-versions", a)
 	}
+
+	if r.KubeVersion != "" {
+		flags = append(flags, "--kube-version", st.KubeVersion)
+	}
+
 	return flags
 }
 
@@ -2916,7 +2964,10 @@ func (ar *AffectedReleases) DisplayAffectedReleases(logger *zap.SugaredLogger) {
 		)
 		tbl.Separator = "   "
 		for _, release := range ar.Upgraded {
-			tbl.AddRow(release.Name, release.Chart, release.installedVersion)
+			err := tbl.AddRow(release.Name, release.Chart, release.installedVersion)
+			if err != nil {
+				logger.Warn("Could not add row, %v", err)
+			}
 		}
 		logger.Info(tbl.String())
 	}
@@ -2994,7 +3045,7 @@ func (hf *SubHelmfileSpec) UnmarshalYAML(unmarshal func(interface{}) error) erro
 	}
 	//also exclude SelectorsInherited to true and explicit selectors
 	if hf.SelectorsInherited && len(hf.Selectors) > 0 {
-		return fmt.Errorf("You cannot use 'SelectorsInherited: true' along with and explicit selector for path: %v", hf.Path)
+		return fmt.Errorf("you cannot use 'SelectorsInherited: true' along with and explicit selector for path: %v", hf.Path)
 	}
 	return nil
 }
@@ -3009,7 +3060,10 @@ func (st *HelmState) GenerateOutputDir(outputDir string, release *ReleaseSpec, o
 	}
 
 	hasher := sha1.New()
-	io.WriteString(hasher, stateAbsPath)
+	_, err = io.WriteString(hasher, stateAbsPath)
+	if err != nil {
+		return "", err
+	}
 
 	var stateFileExtension = filepath.Ext(st.FilePath)
 	var stateFileName = st.FilePath[0 : len(st.FilePath)-len(stateFileExtension)]
@@ -3073,7 +3127,10 @@ func (st *HelmState) GenerateOutputFilePath(release *ReleaseSpec, outputFileTemp
 	}
 
 	hasher := sha1.New()
-	io.WriteString(hasher, stateAbsPath)
+	_, err = io.WriteString(hasher, stateAbsPath)
+	if err != nil {
+		return "", err
+	}
 
 	var stateFileExtension = filepath.Ext(st.FilePath)
 	var stateFileName = st.FilePath[0 : len(st.FilePath)-len(stateFileExtension)]
@@ -3220,6 +3277,9 @@ func (st *HelmState) getOCIChart(pullChan chan PullCommand, release *ReleaseSpec
 
 	chartPath := path.Join(pathElems...)
 	err = helm.ChartExport(qualifiedChartName, chartPath)
+	if err != nil {
+		return nil, err
+	}
 
 	fullChartPath, err := findChartDirectory(chartPath)
 	if err != nil {
